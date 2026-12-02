@@ -38,7 +38,10 @@ pub(super) struct LineFade {
 #[derive(Clone, Copy)]
 enum Shape {
     Mesh,
-    Ribbon,
+    /// `line_coverage`: antialiased in the shader, for a surface without MSAA.
+    Ribbon {
+        line_coverage: bool,
+    },
 }
 
 impl RefilledMesh {
@@ -54,7 +57,12 @@ impl RefilledMesh {
 
     /// A strip from `(0, 0, 0)` to `(1, 0, 0)` per instance, facing the eye: two triangles where a
     /// tube takes two a side. `dashed` adds a `u` along the strip.
-    pub(super) fn ribbon(context: &Context, instances: &Instances, dashed: bool) -> Self {
+    pub(super) fn ribbon(
+        context: &Context,
+        instances: &Instances,
+        dashed: bool,
+        line_coverage: bool,
+    ) -> Self {
         let corners = [
             vec2(0.0, -1.0),
             vec2(1.0, -1.0),
@@ -67,9 +75,18 @@ impl RefilledMesh {
             uvs: dashed.then(|| corners.iter().map(|at| vec2(at.x, 0.0)).collect()),
             ..Default::default()
         };
-        let defines = if dashed { "#define USE_UVS\n" } else { "" };
-        let base_shader = format!("{defines}{}", include_str!("ribbon.vert"));
-        Self::with_shader(context, instances, &strip, Shape::Ribbon, base_shader)
+        let base_shader = format!(
+            "{}{}{}",
+            if dashed { "#define USE_UVS\n" } else { "" },
+            if line_coverage {
+                "#define LINE_COVERAGE\n"
+            } else {
+                ""
+            },
+            include_str!("ribbon.vert")
+        );
+        let shape = Shape::Ribbon { line_coverage };
+        Self::with_shader(context, instances, &strip, shape, base_shader)
     }
 
     fn with_shader(
@@ -177,8 +194,12 @@ impl Geometry for RefilledMesh {
                 program.use_uniform("animationTransform", Mat4::identity());
                 program.use_uniform("modelMatrix", Mat4::identity());
             }
-            Shape::Ribbon => {
+            Shape::Ribbon { line_coverage } => {
                 program.use_uniform("eye", viewer.position());
+                if line_coverage {
+                    let height = viewer.viewport().height as f32;
+                    program.use_uniform("pixelSize", 2.0 / (height * viewer.projection()[1][1]));
+                }
                 let fade = self.line_fade.unwrap_or(LineFade {
                     whole_within: 0.0,
                     e_fold_length: 0.0,
@@ -237,7 +258,7 @@ impl Geometry for RefilledMesh {
                 | bit(self.texture_rows.is_some(), 2)
                 | match self.shape {
                     Shape::Mesh => 0,
-                    Shape::Ribbon => 1 << 3,
+                    Shape::Ribbon { line_coverage } => 1 << 3 | bit(line_coverage, 4),
                 },
         )
     }

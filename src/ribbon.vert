@@ -5,6 +5,13 @@ uniform vec3 eye;
 // Past `fadeWholeWithin` of the origin a line dims to 1/e per `fadeLength`; zero disables the fade.
 uniform float fadeWholeWithin;
 uniform float fadeLength;
+#ifdef LINE_COVERAGE
+// World units per pixel where clip w is 1.
+uniform float pixelSize;
+// Across the strip from -1 to 1, and where the core ends on that scale; past it is the fringe.
+out float strip_offset;
+out float core_extent;
+#endif
 in vec3 position;
 in vec4 row1;
 in vec4 row2;
@@ -41,6 +48,17 @@ void main()
     vec3 span = vec3(row1.x, row2.x, row3.x);
     float half_width = length(vec3(row1.y, row2.y, row3.y));
     vec3 along = from + span * position.x;
+#ifdef LINE_COVERAGE
+    // A sub-pixel strip is drawn a pixel wide and dimmed instead, so it does not break into dots.
+    // w is clamped because a strip end can sit behind the eye.
+    float pixel = pixelSize * max((viewProjection * vec4(along, 1.0)).w, 1e-6);
+    float half_pixels = half_width / pixel;
+    float core_pixels = max(half_pixels, 0.5);
+    float drawn_pixels = core_pixels + 0.5;
+    half_width = drawn_pixels * pixel;
+    strip_offset = position.y;
+    core_extent = core_pixels / drawn_pixels;
+#endif
     vec3 across = cross(span, eye - along);
     // A zero-scaled instance, or one seen end on, collapses rather than dividing by zero.
     vec3 side = across * (half_width / max(length(across), 1e-20));
@@ -65,5 +83,8 @@ void main()
 #endif
     // Interpolated between the ends: the chord passes nearer the origin than either end.
     col.rgb *= mix(brightness_at(from), brightness_at(from + span), position.x);
+#ifdef LINE_COVERAGE
+    col.a *= min(half_pixels / 0.5, 1.0);
+#endif
     instance_id = gl_InstanceID;
 }

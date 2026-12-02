@@ -62,38 +62,78 @@ const HORIZON_LINE_WIDTH: f32 = 0.12;
 const HOVERED_ROW_BRIGHTNESS: f32 = 0.85;
 /// Gray, off the distance ramp: unreachable worlds have no distance.
 const UNREACHED_COLOR: Srgba = Srgba::new(110, 110, 120, 255);
-/// Material whose fragment shader, `dash.frag`, cuts dashes out of a ribbon, so one instance
-/// covers a whole edge.
-pub(super) struct DashMaterial {
-    /// World units.
-    phase: f32,
-    render_states: RenderStates,
+/// Material for ribbons. `line.frag` cuts dashes out of a dashed ribbon, so one instance covers
+/// a whole edge, and with `line_coverage` fades the strip's fringe; must match the ribbon's own.
+pub(super) struct LineMaterial {
+    /// World units; `None` draws the strip solid.
+    dash_phase: Option<f32>,
+    line_coverage: bool,
 }
 
-impl Material for DashMaterial {
-    /// Borrowed ID: `EffectMaterialId` has no variant for custom materials and keys the shader
-    /// cache, so another custom material must borrow a different one.
+impl LineMaterial {
+    fn solid(line_coverage: bool) -> Self {
+        Self {
+            dash_phase: None,
+            line_coverage,
+        }
+    }
+
+    fn dashed(line_coverage: bool) -> Self {
+        Self {
+            dash_phase: Some(0.0),
+            line_coverage,
+        }
+    }
+}
+
+impl Material for LineMaterial {
+    /// Borrowed IDs: `EffectMaterialId` has no variant for custom materials and keys the shader
+    /// cache; coverage is keyed by the ribbon's own ID.
     fn id(&self) -> EffectMaterialId {
-        EffectMaterialId::WireframeMaterial
+        match self.dash_phase {
+            Some(_) => EffectMaterialId::WireframeMaterial,
+            None => EffectMaterialId::SkyboxMaterial,
+        }
     }
 
     fn fragment_shader_source(&self, _lights: &[&dyn Light]) -> String {
         format!(
-            "{}{}",
+            "{}{}{}{}",
+            if self.dash_phase.is_some() {
+                "#define DASHED\n"
+            } else {
+                ""
+            },
+            if self.line_coverage {
+                "#define LINE_COVERAGE\n"
+            } else {
+                ""
+            },
             ColorMapping::fragment_shader_source(),
-            include_str!("dash.frag")
+            include_str!("line.frag")
         )
     }
 
     fn use_uniforms(&self, program: &Program, viewer: &dyn Viewer, _lights: &[&dyn Light]) {
         viewer.color_mapping().use_uniforms(program);
+        let Some(phase) = self.dash_phase else {
+            return;
+        };
         program.use_uniform("dashLength", EDGE_DASH_LENGTH);
         program.use_uniform("dashPeriod", EDGE_DASH_PERIOD);
-        program.use_uniform("dashPhase", self.phase);
+        program.use_uniform("dashPhase", phase);
     }
 
+    /// The fringe blends and writes no depth, or it would cut a notch in every line it crosses.
     fn render_states(&self) -> RenderStates {
-        self.render_states
+        match self.line_coverage {
+            true => RenderStates {
+                blend: Blend::TRANSPARENCY,
+                write_mask: WriteMask::COLOR,
+                ..Default::default()
+            },
+            false => RenderStates::default(),
+        }
     }
 
     fn material_type(&self) -> MaterialType {
@@ -247,7 +287,7 @@ pub(super) fn entities(
     let solid = edge_colors.len() - dashed;
     let edge_instances = white_instances(solid);
     let dash_instances = Instances {
-        // Repurposed: carries each edge's length to `dash.frag`.
+        // Repurposed: carries each edge's length to `line.frag`.
         texture_transformations: Some(vec![Mat3::identity(); dashed]),
         ..white_instances(dashed)
     };
@@ -290,17 +330,14 @@ pub(super) fn entities(
             ..Default::default()
         },
     );
+    let line_coverage = profile::line_coverage();
     let edges = Gm::new(
-        RefilledMesh::ribbon(ctx, &edge_instances, false),
-        ColorMaterial::default(),
+        RefilledMesh::ribbon(ctx, &edge_instances, false, line_coverage),
+        LineMaterial::solid(line_coverage),
     );
-    let dash_material = || DashMaterial {
-        phase: 0.0,
-        render_states: RenderStates::default(),
-    };
     let dashes = Gm::new(
-        RefilledMesh::ribbon(ctx, &dash_instances, true),
-        dash_material(),
+        RefilledMesh::ribbon(ctx, &dash_instances, true, line_coverage),
+        LineMaterial::dashed(line_coverage),
     );
     // The highlight overlay draws on top after a depth clear.
     let (highlight_thumbnail_instances, highlight_edge_instances) =
@@ -310,16 +347,16 @@ pub(super) fn entities(
         ColorMaterial::default(),
     );
     let highlight_edges = Gm::new(
-        RefilledMesh::ribbon(ctx, &highlight_edge_instances, false),
-        ColorMaterial::default(),
+        RefilledMesh::ribbon(ctx, &highlight_edge_instances, false, line_coverage),
+        LineMaterial::solid(line_coverage),
     );
     let highlight_dash_instances = Instances {
         texture_transformations: Some(Vec::new()),
         ..Default::default()
     };
     let highlight_dashes = Gm::new(
-        RefilledMesh::ribbon(ctx, &highlight_dash_instances, true),
-        dash_material(),
+        RefilledMesh::ribbon(ctx, &highlight_dash_instances, true, line_coverage),
+        LineMaterial::dashed(line_coverage),
     );
 
     let concealed = world_mask(worlds.len(), unvisited.iter().copied());
@@ -622,7 +659,7 @@ impl AppEntities {
         self.billboard = billboard;
     }
 
-    /// Dash ribbons are rebuilt with the solid edges; `DashMaterial` animates them in the shader.
+    /// Dash ribbons are rebuilt with the solid edges; `LineMaterial` animates them in the shader.
     /// On the 3D sky a connection between branches is drawn only when highlighted.
     fn rebuild_edges(&mut self) {
         let hides_crossings = self.on_sky();
@@ -740,8 +777,8 @@ impl AppEntities {
     pub(super) fn update_dashes(&mut self, dt: f32) {
         // Wrapped at one period to keep f32 precision.
         self.dash_phase = (self.dash_phase + dt * EDGE_DASH_SPEED).rem_euclid(EDGE_DASH_PERIOD);
-        self.dashes.material.phase = self.dash_phase;
-        self.highlight_dashes.material.phase = self.dash_phase;
+        self.dashes.material.dash_phase = Some(self.dash_phase);
+        self.highlight_dashes.material.dash_phase = Some(self.dash_phase);
     }
 
     /// Sets each thumbnail's UVs and gives egui a copy once the atlas loads; a failed load retries

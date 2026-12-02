@@ -243,9 +243,9 @@ struct AppEntities {
     glow: Gm<Mesh, ColorMaterial>,
     /// A crosshair on the horizon at heading zero, for the eye to turn by on the 3D sky.
     horizon_marker: Gm<Mesh, ColorMaterial>,
-    edges: Gm<RefilledMesh, ColorMaterial>,
+    edges: Gm<RefilledMesh, LineMaterial>,
     /// One-way edges, drawn as animated dashes. See [`AppEntities::update_dashes`].
-    dashes: Gm<RefilledMesh, DashMaterial>,
+    dashes: Gm<RefilledMesh, LineMaterial>,
     /// CPU-side instances; source for [`AppEntities::copy_highlighted_instances`].
     thumbnail_instances: Instances,
     /// Two-way edges only; one-way edges are in `dash_instances`. Both are in graph edge order, so
@@ -255,9 +255,9 @@ struct AppEntities {
     /// Highlighted instances, redrawn on top of the scene so nothing occludes them. See
     /// [`AppEntities::copy_highlighted_instances`].
     highlight_thumbnails: Gm<RefilledMesh, ColorMaterial>,
-    highlight_edges: Gm<RefilledMesh, ColorMaterial>,
+    highlight_edges: Gm<RefilledMesh, LineMaterial>,
     /// Separate from `highlight_edges` so highlighted one-way edges stay dashed.
-    highlight_dashes: Gm<RefilledMesh, DashMaterial>,
+    highlight_dashes: Gm<RefilledMesh, LineMaterial>,
     /// Compacted copies of the highlighted slots, not indexed by world.
     highlight_thumbnail_instances: Instances,
     highlight_edge_instances: Instances,
@@ -514,7 +514,7 @@ impl App {
         let surface = SurfaceSettings {
             vsync: !profile::unlocked(),
             // One read for both surface and overlay. See [`Overlay::antialias_running`].
-            multisamples: match load_antialias_setting() {
+            multisamples: match load_antialias_setting() && !profile::line_coverage() {
                 true => MULTISAMPLES,
                 false => 0,
             },
@@ -614,6 +614,10 @@ mod profile {
     }
 
     pub(super) fn unlocked() -> bool {
+        false
+    }
+
+    pub(super) fn line_coverage() -> bool {
         false
     }
 
