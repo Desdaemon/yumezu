@@ -1,8 +1,28 @@
 set dotenv-load
 
-# Serves the page; needs `just dreamweaver` running alongside.
-serve:
-    trunk serve --release
+# Serves the page beside dreamweaver on production's data, in zellij as `.zellij.kdl` lays out; `args` go to trunk.
+serve *args: prod-data
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # A live session is reattached as it is; an exited one is dropped and opened afresh.
+    zellij delete-session yumezu >/dev/null 2>&1 || true
+    zellij attach yumezu 2>/dev/null \
+        || YUMEZU_SERVE_ARGS='{{args}}' zellij --session yumezu --new-session-with-layout .zellij.kdl
+
+# Downloads production's dump and thumbnail atlas into `target/prod`, each only when it changed.
+prod-data:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p target/prod/atlas
+    for file in data.json atlas/thumbnails.jpg atlas/unknown_location.png; do
+        case $file in
+            data.json) url=https://explorer.yumemiru.dev/data ;;
+            *) url=https://explorer.yumemiru.dev/static/${file#atlas/} ;;
+        esac
+        newer=()
+        [[ -f target/prod/$file ]] && newer=(--time-cond "target/prod/$file")
+        curl -fsSR "${newer[@]}" -o "target/prod/$file" "$url"
+    done
 
 dist *args:
     trunk build --cargo-profile=min {{args}}

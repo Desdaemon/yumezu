@@ -1,7 +1,7 @@
 [serve]
 port = 5001
  
-# The page fetches only from its own host; `just dreamweaver` must run alongside.
+# The page fetches only from its own host, so dreamweaver must run alongside; `just serve` runs both.
 [[proxy]]
 rewrite = "/data"
 backend = "http://127.0.0.1:5000/data"
