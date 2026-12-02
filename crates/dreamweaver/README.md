@@ -5,7 +5,7 @@ picture. The dump is queried from yume.wiki's Semantic MediaWiki store and kept 
 served as is and read back on restart.
 
 ```
-dreamweaver [--listen ADDR|PATH] [--data PATH] [--atlas DIR] [--sync-every HOURS]
+dreamweaver [--listen ADDR|PATH] [--data PATH] [--atlas DIR] [--sync-every HOURS] [--no-sync]
 ```
 
 There are no subcommands: the binary is the server.
@@ -16,6 +16,7 @@ There are no subcommands: the binary is the server.
 | `--data` | `data.json` | where every version of the dump is written, and read back at startup |
 | `--atlas` | `atlas` | where the atlas is written and read back, and the wiki's pictures are kept |
 | `--sync-every` | `2` | hours between syncs |
+| `--no-sync` | off | serve the dump and atlas on disk as they are, never syncing or repacking; `just serve` uses it with production's copies |
 
 A server that comes up with the wiki unreachable still serves the last dump written.
 

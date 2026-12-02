@@ -65,7 +65,9 @@ async fn main() -> std::process::ExitCode {
         http: http_client(reqwest::Client::builder()),
         progress: Arc::default(),
     };
-    tokio::spawn(refresh(server.clone(), options.sync_every));
+    if options.syncing {
+        tokio::spawn(refresh(server.clone(), options.sync_every));
+    }
     serve(server, options).await;
     std::process::ExitCode::SUCCESS
 }
@@ -76,8 +78,8 @@ fn http_client(builder: reqwest::ClientBuilder) -> reqwest::Client {
     builder.build().expect("cannot build an http client")
 }
 
-const USAGE: &str =
-    "dreamweaver [--listen ADDR|PATH] [--data PATH] [--atlas DIR] [--sync-every HOURS]";
+const USAGE: &str = "dreamweaver [--listen ADDR|PATH] [--data PATH] [--atlas DIR] \
+                     [--sync-every HOURS] [--no-sync]";
 
 struct Options {
     /// Either `host:port` or a socket path; see [`Listen`].
@@ -86,6 +88,9 @@ struct Options {
     /// Holds the packed atlas and the source wiki pictures.
     atlas: String,
     sync_every: u64,
+    /// Off with `--no-sync`, which serves the dump and atlas on disk as they are, such as copies
+    /// of production's.
+    syncing: bool,
 }
 
 impl Default for Options {
@@ -95,12 +100,13 @@ impl Default for Options {
             data: DEFAULT_DATA.to_owned(),
             atlas: DEFAULT_ATLAS.to_owned(),
             sync_every: SYNC_EVERY,
+            syncing: true,
         }
     }
 }
 
 impl Options {
-    /// Hand-rolled: four switches do not justify a parser crate.
+    /// Hand-rolled: five switches do not justify a parser crate.
     fn read(&mut self, args: impl Iterator<Item = String>) -> Result<(), String> {
         let mut args = args;
         while let Some(switch) = args.next() {
@@ -109,6 +115,7 @@ impl Options {
                 "--listen" => self.listen = value()?,
                 "--data" => self.data = value()?,
                 "--atlas" => self.atlas = value()?,
+                "--no-sync" => self.syncing = false,
                 "--sync-every" => {
                     // Zero hours would sync forever and never serve.
                     self.sync_every = match value()?.parse() {
