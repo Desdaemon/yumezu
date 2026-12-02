@@ -382,7 +382,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 self.frame_requested = false;
-                self.stats.began(self.ctx.wctx.as_ref().unwrap());
+                let back_to_back = self.wanted == Wanted::Now;
+                self.stats
+                    .began(self.ctx.wctx.as_ref().unwrap(), back_to_back);
                 let began = web_time::Instant::now();
                 let rebuilt = self.draw();
                 // Before the swap, which waits for the display.
@@ -624,6 +626,8 @@ mod profile {
 
     pub(super) fn controls(_ui: &mut egui::Ui) {}
 
+    pub(super) fn cost_chart(_ctx: &egui::Context, _window: &winit::window::Window) {}
+
     pub(super) struct FrameStats;
 
     impl FrameStats {
@@ -640,9 +644,15 @@ mod profile {
             body();
         }
 
+        pub(super) fn spent(&mut self, _name: &'static str, _spent: std::time::Duration) {}
+
         pub(super) fn stepped(&mut self, _spent: std::time::Duration) {}
 
-        pub(super) fn began(&mut self, _context: &Context) {}
+        pub(super) fn timing_passes(&self) -> bool {
+            false
+        }
+
+        pub(super) fn began(&mut self, _context: &Context, _back_to_back: bool) {}
 
         pub(super) fn frame(&mut self, _spent: std::time::Duration, _rebuilt: bool) {}
     }

@@ -46,14 +46,17 @@ impl App {
             Dump::Ready(dump) => Some(dump),
             _ => None,
         };
-        if self.overlay.as_mut().unwrap().update(
+        let laying_out = web_time::Instant::now();
+        let restarting = self.overlay.as_mut().unwrap().update(
             window,
             &mut frame_input,
             data,
             account,
             dump,
             fading,
-        ) {
+        );
+        self.stats.spent("panel layout", laying_out.elapsed());
+        if restarting {
             // A flat layout has no depth for repulsion to reinflate; restarting beats reseeding.
             scatter(data);
             if data.dimensions() == Dimensions::Two {
@@ -241,9 +244,23 @@ impl App {
         let screen = frame_input.screen();
         // Depth only: the backdrop overwrites every pixel. Measured on an IMR only; on a TBDR
         // (phones, Apple silicon) the clear is the LoadOp, and dropping the clear reloads tiles.
-        screen.clear(ClearState::depth(1.0));
-        // Split to order by coverage: pictures first, culling the lines behind.
         let camera = &self.persistent.camera;
+        let timing_passes = self.stats.timing_passes();
+        self.stats.timed("clear", ctx, || {
+            screen.clear(ClearState::depth(1.0));
+            // A pixel's draw, so the driver runs the clear it defers to the first draw in this pass.
+            if timing_passes {
+                let pixel = ScissorBox {
+                    x: 0,
+                    y: 0,
+                    width: 1,
+                    height: 1,
+                };
+                screen.apply_screen_material_partially(pixel, &data.backdrop, camera, &[]);
+            }
+            u32::from(timing_passes)
+        });
+        // Split to order by coverage: pictures first, culling the lines behind.
         self.stats.timed("backdrop", ctx, || {
             write_to_screen(&screen, || {
                 apply_screen_material(ctx, &data.backdrop, camera, &[]);

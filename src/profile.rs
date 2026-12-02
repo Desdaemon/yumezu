@@ -1,4 +1,4 @@
-//! Frame cost logging for `profile` builds, logged and never drawn. GPU timing on the web build
+//! Frame cost logging and the F3 cost chart for `profile` builds. GPU timing on the web build
 //! needs `EXT_disjoint_timer_query_webgl2`; see [`readable`].
 
 use std::sync::LazyLock;
@@ -69,6 +69,8 @@ static PARTS: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(named("par
 /// compare both in one binary. A lower bound on the old cost.
 static EAGER: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(named("eager")));
 static DOLLY: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(named("dolly")));
+/// Shows [`cost_chart`], which times the passes while shown. F3 toggles it.
+static CHART: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(named("chart")));
 
 /// Stored, since vsync is fixed when the surface is made: the switch takes effect next session.
 /// Native build only; see [`unlocked`].
@@ -115,6 +117,13 @@ pub(super) fn controls(ui: &mut egui::Ui) {
         "Frames the whole graph, or the pose YUMEZU_CAMERA names, and steps the camera sideways \
          and back once a report, so two windows differ by what they were drawing and nothing \
          else.",
+    );
+    switch(
+        ui,
+        &CHART,
+        "cost chart (F3)",
+        "Pies of the CPU's and the GPU's time a frame, where the whole circle is the display's \
+         frame interval. Times each pass while shown.",
     );
     // The browser paces frames on the web build.
     #[cfg(not(target_family = "wasm"))]
@@ -330,14 +339,58 @@ impl GpuClock {
     }
 }
 
-/// One pass of a frame, timed separately. See [`FrameStats::timed`].
+/// Weight of the newest frame in the chart's averages: about a fifth of a second at 120 Hz.
+const CHART_SMOOTHING: f64 = 0.05;
+const PIE_RADIUS: f32 = 64.0;
+/// Arc vertices per full turn of a pie.
+const PIE_SEGMENTS: f64 = 96.0;
+/// The reference palette's dark categorical steps, in order of first appearance. Sections past
+/// the eighth share [`OTHER_COLOR`].
+const SECTION_COLORS: [egui::Color32; 8] = [
+    egui::Color32::from_rgb(0x33, 0x8c, 0xed),
+    egui::Color32::from_rgb(0xe7, 0x66, 0x24),
+    egui::Color32::from_rgb(0x00, 0xa8, 0x88),
+    egui::Color32::from_rgb(0xd2, 0x8e, 0x05),
+    egui::Color32::from_rgb(0xe2, 0x4d, 0x8b),
+    egui::Color32::from_rgb(0x0a, 0xac, 0x23),
+    egui::Color32::from_rgb(0x98, 0x87, 0xef),
+    egui::Color32::from_rgb(0xeb, 0x62, 0x63),
+];
+/// Gaps between back-to-back frames kept for [`FrameStats::vsync_gaps`].
+const VSYNC_GAPS: usize = 120;
+/// Gaps needed before they stand in for the display's rate.
+const VSYNC_GAPS_TRUSTED: usize = 8;
+/// Refresh rates a measured one snaps to, which are not all multiples of 15.
+const DISPLAY_HERTZ: [f64; 11] = [
+    50.0, 60.0, 72.0, 75.0, 90.0, 100.0, 120.0, 144.0, 165.0, 240.0, 360.0,
+];
+/// How far, as a share, a measured rate may sit from one in [`DISPLAY_HERTZ`] and still snap.
+const DISPLAY_HERTZ_SNAP: f64 = 0.03;
+const OTHER_COLOR: egui::Color32 = egui::Color32::from_gray(0x80);
+const OVER_BUDGET_COLOR: egui::Color32 = egui::Color32::from_rgb(0xdc, 0x3c, 0x3d);
+const NEAR_BUDGET_COLOR: egui::Color32 = egui::Color32::from_rgb(0xfb, 0xb3, 0x15);
+/// The share of the budget past which the frame's cost reads in [`NEAR_BUDGET_COLOR`].
+const NEAR_BUDGET: f64 = 0.75;
+
+fn smoothed(average: f64, newest: f64) -> f64 {
+    average + (newest - average) * CHART_SMOOTHING
+}
+
+/// One named part of a frame: a pass from [`FrameStats::timed`], or CPU work from
+/// [`FrameStats::spent`].
 struct Section {
     name: &'static str,
-    clock: GpuClock,
-    /// Seconds this pass took over the [`Section::answered`] frames. Reset by the report, outside
-    /// [`Tally`], so the queries survive.
+    /// Made the first time the pass is timed on the GPU; CPU-only sections never have one.
+    clock: Option<GpuClock>,
+    /// GPU seconds this pass took over the [`Section::answered`] frames. Reset by the report,
+    /// outside [`Tally`], so the queries survive.
     spent: f64,
     answered: u32,
+    /// CPU seconds so far this frame, folded into [`Section::cpu`] when the frame closes.
+    cpu_frame: f64,
+    /// Smoothed seconds a frame, for the chart.
+    cpu: f64,
+    gpu: f64,
 }
 
 /// Sums over the current reporting window.
@@ -365,8 +418,15 @@ pub(super) struct FrameStats {
     each: Vec<f64>,
     /// Built on the first frame, once the context exists. See [`GpuClock`].
     clock: Option<GpuClock>,
-    /// In draw order, which is the order they are first timed in.
+    /// In the order they are first timed in.
     sections: Vec<Section>,
+    /// Smoothed CPU seconds inside [`super::App::draw`], which the sections share.
+    cpu: f64,
+    /// When the last frame began.
+    last_began: Option<web_time::Instant>,
+    /// Seconds between frames requested back to back under vsync, the latest [`VSYNC_GAPS`]: the
+    /// display's interval where the platform cannot say, as on the web build.
+    vsync_gaps: std::collections::VecDeque<f64>,
     /// [`PARTS`] latched at frame start: the checkbox flips mid-frame, and GPU timers cannot nest.
     parts: bool,
     headed: Vec<&'static str>,
@@ -383,10 +443,32 @@ impl FrameStats {
             each: Vec::new(),
             clock: None,
             sections: Vec::new(),
+            cpu: 0.0,
+            last_began: None,
+            vsync_gaps: std::collections::VecDeque::with_capacity(VSYNC_GAPS),
             parts: false,
             headed: Vec::new(),
             headed_at: None,
         }
+    }
+
+    fn section(&mut self, name: &'static str) -> &mut Section {
+        let which = match self.sections.iter().position(|it| it.name == name) {
+            Some(which) => which,
+            None => {
+                self.sections.push(Section {
+                    name,
+                    clock: None,
+                    spent: 0.0,
+                    answered: 0,
+                    cpu_frame: 0.0,
+                    cpu: 0.0,
+                    gpu: 0.0,
+                });
+                self.sections.len() - 1
+            }
+        };
+        &mut self.sections[which]
     }
 
     /// `body` returns the draw call count. Every pass goes through here, measured or not, so the
@@ -397,38 +479,50 @@ impl FrameStats {
         context: &Context,
         body: impl FnOnce() -> u32,
     ) {
-        if self.parts {
-            let which = match self.sections.iter().position(|it| it.name == name) {
-                Some(which) => which,
-                None => {
-                    self.sections.push(Section {
-                        name,
-                        clock: GpuClock::new(context),
-                        spent: 0.0,
-                        answered: 0,
-                    });
-                    self.sections.len() - 1
-                }
-            };
-            self.sections[which].clock.begin();
-            let calls = body();
-            if let Some(spent) = self.sections[which].clock.end() {
-                self.sections[which].spent += spent;
-                self.sections[which].answered += 1;
-            }
-            self.tally.calls += calls;
-            return;
+        let parts = self.parts;
+        let section = self.section(name);
+        let started = web_time::Instant::now();
+        let clock = parts.then(|| section.clock.get_or_insert_with(|| GpuClock::new(context)));
+        if let Some(clock) = &clock {
+            clock.begin();
         }
-        self.tally.calls += body();
+        let calls = body();
+        section.cpu_frame += started.elapsed().as_secs_f64();
+        if let Some(gpu) = clock.and_then(GpuClock::end) {
+            section.spent += gpu;
+            section.answered += 1;
+            section.gpu = smoothed(section.gpu, gpu);
+        }
+        self.tally.calls += calls;
+    }
+
+    /// CPU time inside [`super::App::draw`] that no pass covers, for the chart.
+    pub(super) fn spent(&mut self, name: &'static str, spent: std::time::Duration) {
+        self.section(name).cpu_frame += spent.as_secs_f64();
     }
 
     pub(super) fn stepped(&mut self, spent: std::time::Duration) {
         self.tally.layout += spent.as_secs_f64();
+        self.spent("physics", spent);
     }
 
-    /// Opens the frame the next [`FrameStats::frame`] closes.
-    pub(super) fn began(&mut self, context: &Context) {
-        self.parts = PARTS.load(Ordering::Relaxed);
+    /// Whether this frame times each pass on the GPU.
+    pub(super) fn timing_passes(&self) -> bool {
+        self.parts
+    }
+
+    /// Opens the frame the next [`FrameStats::frame`] closes. `back_to_back` when the frame before
+    /// asked for this one at once.
+    pub(super) fn began(&mut self, context: &Context, back_to_back: bool) {
+        let now = web_time::Instant::now();
+        if let Some(last) = self.last_began.filter(|_| back_to_back && !unlocked()) {
+            if self.vsync_gaps.len() == VSYNC_GAPS {
+                self.vsync_gaps.pop_front();
+            }
+            self.vsync_gaps.push_back((now - last).as_secs_f64());
+        }
+        self.last_began = Some(now);
+        self.parts = PARTS.load(Ordering::Relaxed) || CHART.load(Ordering::Relaxed);
         if !self.parts {
             self.clock
                 .get_or_insert_with(|| GpuClock::new(context))
@@ -445,6 +539,11 @@ impl FrameStats {
             self.tally.answered += 1;
         }
         let spent = spent.as_secs_f64();
+        self.cpu = smoothed(self.cpu, spent);
+        for section in &mut self.sections {
+            section.cpu = smoothed(section.cpu, std::mem::take(&mut section.cpu_frame));
+        }
+        self.publish_pies();
         self.tally.frames += 1;
         self.tally.spent += spent;
         self.each.push(spent);
@@ -509,6 +608,224 @@ impl FrameStats {
         }
         log::info!("{}", row(cells.iter().map(|(_, it)| it.as_str())));
     }
+
+    /// Publishes the averages to [`cost_chart`], while it is shown.
+    fn publish_pies(&self) {
+        if !CHART.load(Ordering::Relaxed) {
+            return;
+        }
+        let colored = || {
+            self.sections
+                .iter()
+                .enumerate()
+                .map(|(which, it)| (it, *SECTION_COLORS.get(which).unwrap_or(&OTHER_COLOR)))
+        };
+        let covered: f64 = self.sections.iter().map(|it| it.cpu).sum();
+        let cpu = colored()
+            .map(|(it, color)| (it.name, it.cpu, color))
+            .chain([("other", (self.cpu - covered).max(0.0), OTHER_COLOR)])
+            .collect();
+        let gpu = colored()
+            .filter(|(it, _)| it.clock.is_some())
+            .map(|(it, color)| (it.name, it.gpu, color))
+            .collect();
+        *PIES.lock().unwrap() = Pies {
+            cpu,
+            gpu,
+            vsync_interval: self.vsync_interval(),
+        };
+    }
+
+    /// The lower quartile of [`FrameStats::vsync_gaps`], below the frames that missed a refresh,
+    /// snapped to a common refresh rate.
+    fn vsync_interval(&self) -> Option<f64> {
+        if self.vsync_gaps.len() < VSYNC_GAPS_TRUSTED {
+            return None;
+        }
+        let mut gaps: Vec<f64> = self.vsync_gaps.iter().copied().collect();
+        gaps.sort_unstable_by(f64::total_cmp);
+        let measured = gaps[gaps.len() / 4];
+        let snapped = DISPLAY_HERTZ
+            .into_iter()
+            .map(f64::recip)
+            .find(|interval| (measured / interval - 1.0).abs() <= DISPLAY_HERTZ_SNAP);
+        Some(snapped.unwrap_or(measured))
+    }
+}
+
+/// A section's name, smoothed seconds a frame, and color.
+type Slice = (&'static str, f64, egui::Color32);
+
+/// The averaged frame [`FrameStats`] last published, read by the panel's egui pass.
+struct Pies {
+    cpu: Vec<Slice>,
+    /// Passes only: the GPU runs nothing else of the app's.
+    gpu: Vec<Slice>,
+    vsync_interval: Option<f64>,
+}
+
+static PIES: std::sync::Mutex<Pies> = std::sync::Mutex::new(Pies {
+    cpu: Vec::new(),
+    gpu: Vec::new(),
+    vsync_interval: None,
+});
+
+/// The F3 window: a CPU and a GPU pie of the averaged frame, each circle one display interval, so
+/// the empty part is the room left.
+pub(super) fn cost_chart(ctx: &egui::Context, window: &winit::window::Window) {
+    if ctx.input(|input| input.key_pressed(egui::Key::F3)) {
+        CHART.fetch_xor(true, Ordering::Relaxed);
+    }
+    let mut shown = CHART.load(Ordering::Relaxed);
+    if !shown {
+        return;
+    }
+    let pies = PIES.lock().unwrap();
+    let budget = display_hertz(window)
+        .map(|hertz| 1.0 / f64::from(hertz))
+        .or(pies.vsync_interval)
+        .unwrap_or(1.0 / 60.0);
+    let total = |slices: &[Slice]| slices.iter().map(|(_, seconds, _)| seconds).sum::<f64>();
+    let gpu = total(&pies.gpu);
+    let timed_gpu = gpu > 0.0;
+    // The CPU and the GPU work in parallel, so the slower one sets the frame's cost.
+    let frame = total(&pies.cpu).max(gpu);
+    let color = match frame / budget {
+        share if share > 1.0 => OVER_BUDGET_COLOR,
+        share if share > NEAR_BUDGET => NEAR_BUDGET_COLOR,
+        _ => ctx.global_style().visuals.text_color(),
+    };
+    egui::Window::new("frame costs")
+        .open(&mut shown)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.monospace("frame: ");
+                ui.monospace(egui::RichText::new(format!("{:.2}", 1e3 * frame)).color(color));
+                ui.monospace(format!(" / {:.2} ms", 1e3 * budget));
+            });
+            ui.horizontal_top(|ui| {
+                pie(ui, "CPU", &pies.cpu, budget);
+                match timed_gpu {
+                    true => pie(ui, "GPU", &pies.gpu, budget),
+                    false => {
+                        ui.label(match cfg!(target_family = "wasm") {
+                            true => "GPU timers are only available on Chrome Desktop",
+                            false => "no GPU timer",
+                        });
+                    }
+                }
+            });
+        });
+    CHART.store(shown, Ordering::Relaxed);
+}
+
+#[cfg(not(target_os = "android"))]
+fn display_hertz(window: &winit::window::Window) -> Option<f32> {
+    let millihertz = window.current_monitor()?.refresh_rate_millihertz()?;
+    Some(millihertz as f32 / 1e3)
+}
+
+/// From `Display.getRefreshRate`, as winit reads no rate on Android. Latched at the first read.
+#[cfg(target_os = "android")]
+fn display_hertz(_window: &winit::window::Window) -> Option<f32> {
+    use jni::objects::{JObject, JValue};
+    use jni::{jni_sig, jni_str};
+
+    static HERTZ: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
+    *HERTZ.get_or_init(|| {
+        let context = ndk_context::android_context();
+        // SAFETY: the glue publishes both before `android_main`, and both outlive the app.
+        #[allow(unsafe_code)]
+        let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+        let hertz = vm.attach_current_thread(|env| -> Result<f32, jni::errors::Error> {
+            #[allow(unsafe_code)]
+            let activity = unsafe { JObject::from_raw(env, context.context().cast()) };
+            let service = env.new_string("window")?;
+            let windows = env
+                .call_method(
+                    &activity,
+                    jni_str!("getSystemService"),
+                    jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                    &[JValue::Object(&service)],
+                )?
+                .l()?;
+            let display = env
+                .call_method(
+                    &windows,
+                    jni_str!("getDefaultDisplay"),
+                    jni_sig!("()Landroid/view/Display;"),
+                    &[],
+                )?
+                .l()?;
+            env.call_method(&display, jni_str!("getRefreshRate"), jni_sig!("()F"), &[])?
+                .f()
+        });
+        hertz
+            .inspect_err(|error| log::warn!("no display refresh rate: {error}"))
+            .ok()
+    })
+}
+
+/// Slices clockwise from twelve o'clock, scaled to the budget, or to their sum when over it, with
+/// the budget marked in red.
+fn pie(ui: &mut egui::Ui, title: &str, slices: &[Slice], budget: f64) {
+    ui.vertical(|ui| {
+        let total: f64 = slices.iter().map(|(_, seconds, _)| seconds).sum();
+        let full = budget.max(total);
+        ui.monospace(format!("{title} {:.2}", 1e3 * total));
+        let (rect, _) =
+            ui.allocate_exact_size(egui::Vec2::splat(2.0 * PIE_RADIUS), egui::Sense::hover());
+        let centre = rect.center();
+        let rim = |turns: f64| {
+            let angle = (turns * std::f64::consts::TAU - std::f64::consts::FRAC_PI_2) as f32;
+            centre + PIE_RADIUS * egui::vec2(angle.cos(), angle.sin())
+        };
+        let mut mesh = egui::Mesh::default();
+        let mut from = 0.0;
+        for &(_, seconds, color) in slices {
+            let to = from + seconds / full;
+            let steps = ((to - from) * PIE_SEGMENTS).ceil().max(1.0) as u32;
+            let hub = mesh.vertices.len() as u32;
+            mesh.colored_vertex(centre, color);
+            for step in 0..=steps {
+                mesh.colored_vertex(
+                    rim(from + (to - from) * f64::from(step) / f64::from(steps)),
+                    color,
+                );
+            }
+            for step in 1..=steps {
+                mesh.add_triangle(hub, hub + step, hub + step + 1);
+            }
+            from = to;
+        }
+        let painter = ui.painter();
+        painter.add(mesh);
+        painter.circle_stroke(
+            centre,
+            PIE_RADIUS,
+            ui.visuals().widgets.noninteractive.fg_stroke,
+        );
+        if total > budget {
+            painter.line_segment(
+                [centre, rim(budget / full)],
+                egui::Stroke::new(2.0, OVER_BUDGET_COLOR),
+            );
+        }
+        let swatch = egui::Vec2::splat(ui.text_style_height(&egui::TextStyle::Monospace));
+        for &(name, seconds, color) in slices {
+            ui.horizontal(|ui| {
+                let (square, _) = ui.allocate_exact_size(swatch, egui::Sense::hover());
+                ui.painter().rect_filled(square.shrink(2.0), 2.0, color);
+                ui.monospace(format!(
+                    "{name:<13}{:>6.2} ms{:>4.0}%",
+                    1e3 * seconds,
+                    100.0 * seconds / budget
+                ));
+            });
+        }
+    });
 }
 
 /// Frames the whole graph once, then pans sideways a step per reporting window; see [`DOLLY`].

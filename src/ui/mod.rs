@@ -424,6 +424,7 @@ impl Overlay {
                 guide.reopen();
             }
             guide.show(&ctx);
+            profile::cost_chart(&ctx, window);
             // Over the windows too: the veil stood in for the whole interface.
             if let Some((says, opacity)) = &fading {
                 loading_frame(&ctx, says, None, *opacity);
