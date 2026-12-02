@@ -133,12 +133,6 @@ pub(super) struct Overlay {
     ui_scale_stored: f32,
     /// The layout choices the store was last written with, for the same reason.
     layout: Layout,
-    /// The user's antialiasing choice, which can differ from the running surface's. See
-    /// [`Overlay::antialias_running`].
-    antialias: bool,
-    /// Whether the running surface was built antialiased; samples are fixed at creation, so a
-    /// change waits for the next start.
-    antialias_running: bool,
     /// Whether the camera follows the world under a hovered row. See [`load_row_follow_setting`].
     pub(super) row_follow: bool,
     skin: Skin,
@@ -183,10 +177,6 @@ struct Panel {
     pull_across_branches: bool,
     link_reach: f32,
     ui_scale: f32,
-    /// The antialiasing choice and the running surface's, so the tab can say when the two differ.
-    /// See [`Overlay::antialias_running`].
-    antialias: bool,
-    antialias_running: bool,
     /// Current switch value. See [`load_row_follow_setting`].
     row_follow: bool,
     skin: Skin,
@@ -304,7 +294,6 @@ impl Overlay {
         skin::install_font(gui.context());
         skin::apply_skin(gui.context(), skin);
         let scale = remembered_scale();
-        let remembered = load_antialias_setting();
         Self {
             gui,
             counted: Counted::default(),
@@ -317,8 +306,6 @@ impl Overlay {
             ui_scale: scale,
             ui_scale_stored: scale,
             layout: Layout::remembered(),
-            antialias: remembered,
-            antialias_running: remembered,
             row_follow: load_row_follow_setting(),
             skin,
         }
@@ -354,8 +341,6 @@ impl Overlay {
             pull_across_branches: data.pull_across_branches,
             link_reach: data.link_reach,
             ui_scale: self.ui_scale,
-            antialias: self.antialias,
-            antialias_running: self.antialias_running,
             row_follow: self.row_follow,
             skin: self.skin,
             chosen: None,
@@ -504,10 +489,6 @@ impl Overlay {
             }
         }
 
-        if panel.antialias != self.antialias {
-            self.antialias = panel.antialias;
-            save_antialias_setting(self.antialias);
-        }
         if panel.skin != self.skin {
             self.skin = panel.skin;
             skin::apply_skin(self.gui.context(), self.skin);

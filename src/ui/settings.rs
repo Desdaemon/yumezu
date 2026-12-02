@@ -82,7 +82,6 @@ impl Panel {
             .on_hover_text(t!("restart-layout-hint"))
             .clicked();
         ui.add(egui::Slider::new(&mut self.ui_scale, UI_SCALE_RANGE).text(t!("ui-scale")));
-        self.antialiasing(ui);
         self.row_follow_switch(ui);
         profile::controls(ui);
         // Restores a guide dismissed for good.
@@ -262,15 +261,6 @@ impl Panel {
     /// Nothing to draw: see the native [`Self::clear_cache`] above.
     #[cfg(target_family = "wasm")]
     fn clear_cache(_: &mut egui::Ui) {}
-
-    /// The one setting whose cost can outweigh the look, so the user chooses: see [`MULTISAMPLES`].
-    fn antialiasing(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.antialias, t!("antialias"))
-            .on_hover_text(t!("antialias-hint"));
-        if self.antialias != self.antialias_running {
-            ui.label(t!("antialias-restart"));
-        }
-    }
 
     /// The row-follow switch. See [`AppPersistent::follow_hovered_row`].
     fn row_follow_switch(&mut self, ui: &mut egui::Ui) {

@@ -70,20 +70,6 @@ pub(crate) fn use_android_app(app: winit::platform::android::activity::AndroidAp
     let _ = ANDROID.set(app);
 }
 
-/// MSAA sample count when antialiasing is on; by far the largest per-frame GPU cost (measured).
-/// Not user-configurable: WebGL only takes on/off, and the browser picks the count.
-const MULTISAMPLES: u8 = 4;
-
-/// Whether MSAA is on; read only when the surface is created. Lines antialias in their own shader,
-/// so MSAA only smooths the pictures' edges.
-fn load_antialias_setting() -> bool {
-    store::read_switch(ANTIALIAS).unwrap_or(false)
-}
-
-fn save_antialias_setting(on: bool) {
-    store::write_switch(ANTIALIAS, on);
-}
-
 /// Whether the camera follows the world under a hovered list row. Defaults to off when the user
 /// prefers reduced motion. See [`AppPersistent::follow_hovered_row`].
 fn load_row_follow_setting() -> bool {
@@ -296,8 +282,6 @@ struct AppContext {
     fig: Option<FrameInputGenerator>,
 }
 
-/// Settings key. See [`load_antialias_setting`].
-const ANTIALIAS: &str = "antialias";
 /// Settings key for row-follow; the old name is kept so saved settings survive.
 const ROW_FOLLOW: &str = "leaning";
 impl ApplicationHandler for App {
@@ -513,11 +497,8 @@ impl App {
         let window = self.ctx.window.as_ref().unwrap();
         let surface = SurfaceSettings {
             vsync: !profile::unlocked(),
-            // One read for both surface and overlay. See [`Overlay::antialias_running`].
-            multisamples: match load_antialias_setting() {
-                true => MULTISAMPLES,
-                false => 0,
-            },
+            // No MSAA: lines antialias in their own shader, and the pictures are axis-aligned.
+            multisamples: 0,
             ..Default::default()
         };
         let wctx = match WindowedContext::from_winit_window(window, surface) {
