@@ -172,9 +172,9 @@ restart-layout = Restart layout
 restart-layout-hint = Scatters the worlds and lets them settle again
 pull-across-branches-hint = In Radial and Orbital, connections between worlds reached through different Nexus doors also pull them together
 ui-scale = UI scale
-antialias = Anti-aliasing
-antialias-hint = Smooths jagged edges. Turn off first if the frame rate drops below your display's
-    refresh rate.
+antialias = Smooth picture edges
+antialias-hint = Smooths the jagged edges of world pictures; lines are always smooth. Lowers the
+    frame rate on phones and tablets.
 antialias-restart = Restart yumezu to apply.
 
 leaning = Follow worlds hovered in lists

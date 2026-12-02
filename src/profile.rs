@@ -77,17 +77,6 @@ static CHART: LazyLock<AtomicBool> = LazyLock::new(|| AtomicBool::new(named("cha
 #[cfg(not(target_family = "wasm"))]
 const UNLOCKED: &str = "frames-unlocked";
 
-/// Stored, since MSAA is fixed when the surface is made; see [`line_coverage`].
-const LINE_COVERAGE: &str = "line-coverage";
-
-/// Lines antialiased in their own shader on a surface without MSAA, to compare against MSAA.
-pub(super) fn line_coverage() -> bool {
-    static RUNNING: LazyLock<bool> = LazyLock::new(|| {
-        named("coverage") || super::store::read_switch(LINE_COVERAGE) == Some(true)
-    });
-    *RUNNING
-}
-
 pub(super) fn eager() -> bool {
     EAGER.load(Ordering::Relaxed)
 }
@@ -138,30 +127,18 @@ pub(super) fn controls(ui: &mut egui::Ui) {
     );
     // The browser paces frames on the web build.
     #[cfg(not(target_family = "wasm"))]
-    next_session_switch(
-        ui,
-        UNLOCKED,
-        unlocked(),
-        "run past the display",
-        "Turns vsync off, which is the only way to watch the GPU's cost move.",
-    );
-    next_session_switch(
-        ui,
-        LINE_COVERAGE,
-        line_coverage(),
-        "lines antialiased in their shader",
-        "Turns MSAA off and fades each line's edge instead.",
-    );
-}
-
-/// A stored switch read once per session, as one fixed when the surface is made.
-fn next_session_switch(ui: &mut egui::Ui, key: &str, running: bool, label: &str, hint: &str) {
-    let mut on = super::store::read_switch(key) == Some(true);
-    if ui.checkbox(&mut on, label).on_hover_text(hint).changed() {
-        super::store::write_switch(key, on);
-    }
-    if on != running {
-        ui.label("restart to apply");
+    {
+        let mut unlock = super::store::read_switch(UNLOCKED) == Some(true);
+        if ui
+            .checkbox(&mut unlock, "run past the display")
+            .on_hover_text("Turns vsync off, which is the only way to watch the GPU's cost move.")
+            .changed()
+        {
+            super::store::write_switch(UNLOCKED, unlock);
+        }
+        if unlock != unlocked() {
+            ui.label("restart to apply");
+        }
     }
 }
 

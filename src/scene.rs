@@ -62,33 +62,16 @@ const HORIZON_LINE_WIDTH: f32 = 0.12;
 const HOVERED_ROW_BRIGHTNESS: f32 = 0.85;
 /// Gray, off the distance ramp: unreachable worlds have no distance.
 const UNREACHED_COLOR: Srgba = Srgba::new(110, 110, 120, 255);
-/// Material for ribbons. `line.frag` cuts dashes out of a dashed ribbon, so one instance covers
-/// a whole edge, and with `line_coverage` fades the strip's fringe; must match the ribbon's own.
+/// Material for ribbons: `line.frag` fades each strip's edge, and cuts dashes out of a dashed
+/// ribbon so one instance covers a whole edge.
 pub(super) struct LineMaterial {
     /// World units; `None` draws the strip solid.
     dash_phase: Option<f32>,
-    line_coverage: bool,
-}
-
-impl LineMaterial {
-    fn solid(line_coverage: bool) -> Self {
-        Self {
-            dash_phase: None,
-            line_coverage,
-        }
-    }
-
-    fn dashed(line_coverage: bool) -> Self {
-        Self {
-            dash_phase: Some(0.0),
-            line_coverage,
-        }
-    }
 }
 
 impl Material for LineMaterial {
     /// Borrowed IDs: `EffectMaterialId` has no variant for custom materials and keys the shader
-    /// cache; coverage is keyed by the ribbon's own ID.
+    /// cache.
     fn id(&self) -> EffectMaterialId {
         match self.dash_phase {
             Some(_) => EffectMaterialId::WireframeMaterial,
@@ -98,14 +81,9 @@ impl Material for LineMaterial {
 
     fn fragment_shader_source(&self, _lights: &[&dyn Light]) -> String {
         format!(
-            "{}{}{}{}",
+            "{}{}{}",
             if self.dash_phase.is_some() {
                 "#define DASHED\n"
-            } else {
-                ""
-            },
-            if self.line_coverage {
-                "#define LINE_COVERAGE\n"
             } else {
                 ""
             },
@@ -126,13 +104,10 @@ impl Material for LineMaterial {
 
     /// The fringe blends and writes no depth, or it would cut a notch in every line it crosses.
     fn render_states(&self) -> RenderStates {
-        match self.line_coverage {
-            true => RenderStates {
-                blend: Blend::TRANSPARENCY,
-                write_mask: WriteMask::COLOR,
-                ..Default::default()
-            },
-            false => RenderStates::default(),
+        RenderStates {
+            blend: Blend::TRANSPARENCY,
+            write_mask: WriteMask::COLOR,
+            ..Default::default()
         }
     }
 
@@ -330,14 +305,15 @@ pub(super) fn entities(
             ..Default::default()
         },
     );
-    let line_coverage = profile::line_coverage();
     let edges = Gm::new(
-        RefilledMesh::ribbon(ctx, &edge_instances, false, line_coverage),
-        LineMaterial::solid(line_coverage),
+        RefilledMesh::ribbon(ctx, &edge_instances, false),
+        LineMaterial { dash_phase: None },
     );
     let dashes = Gm::new(
-        RefilledMesh::ribbon(ctx, &dash_instances, true, line_coverage),
-        LineMaterial::dashed(line_coverage),
+        RefilledMesh::ribbon(ctx, &dash_instances, true),
+        LineMaterial {
+            dash_phase: Some(0.0),
+        },
     );
     // The highlight overlay draws on top after a depth clear.
     let (highlight_thumbnail_instances, highlight_edge_instances) =
@@ -347,16 +323,18 @@ pub(super) fn entities(
         ColorMaterial::default(),
     );
     let highlight_edges = Gm::new(
-        RefilledMesh::ribbon(ctx, &highlight_edge_instances, false, line_coverage),
-        LineMaterial::solid(line_coverage),
+        RefilledMesh::ribbon(ctx, &highlight_edge_instances, false),
+        LineMaterial { dash_phase: None },
     );
     let highlight_dash_instances = Instances {
         texture_transformations: Some(Vec::new()),
         ..Default::default()
     };
     let highlight_dashes = Gm::new(
-        RefilledMesh::ribbon(ctx, &highlight_dash_instances, true, line_coverage),
-        LineMaterial::dashed(line_coverage),
+        RefilledMesh::ribbon(ctx, &highlight_dash_instances, true),
+        LineMaterial {
+            dash_phase: Some(0.0),
+        },
     );
 
     let concealed = world_mask(worlds.len(), unvisited.iter().copied());

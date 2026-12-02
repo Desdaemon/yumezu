@@ -74,10 +74,10 @@ pub(crate) fn use_android_app(app: winit::platform::android::activity::AndroidAp
 /// Not user-configurable: WebGL only takes on/off, and the browser picks the count.
 const MULTISAMPLES: u8 = 4;
 
-/// Whether MSAA is on; read only when the surface is created. Post-process AA measured no cheaper
-/// on the graph's thin high-contrast lines on desktop, and slower on the web build.
+/// Whether MSAA is on; read only when the surface is created. Lines antialias in their own shader,
+/// so MSAA only smooths the pictures' edges.
 fn load_antialias_setting() -> bool {
-    store::read_switch(ANTIALIAS).unwrap_or(true)
+    store::read_switch(ANTIALIAS).unwrap_or(false)
 }
 
 fn save_antialias_setting(on: bool) {
@@ -514,7 +514,7 @@ impl App {
         let surface = SurfaceSettings {
             vsync: !profile::unlocked(),
             // One read for both surface and overlay. See [`Overlay::antialias_running`].
-            multisamples: match load_antialias_setting() && !profile::line_coverage() {
+            multisamples: match load_antialias_setting() {
                 true => MULTISAMPLES,
                 false => 0,
             },
@@ -614,10 +614,6 @@ mod profile {
     }
 
     pub(super) fn unlocked() -> bool {
-        false
-    }
-
-    pub(super) fn line_coverage() -> bool {
         false
     }
 

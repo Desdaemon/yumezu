@@ -122,9 +122,9 @@ restart-layout = 配置をやり直す
 restart-layout-hint = マップを散らばらせて、もう一度落ち着くまで動かします
 pull-across-branches-hint = 放射と天球の配置で、ネクサスの別々の扉から行けるマップ同士の接続も互いを引き寄せます
 ui-scale = UIの大きさ
-antialias = 輪郭をなめらかに
-antialias-hint = グラフの輪郭をなめらかにします。フレームレートがディスプレイに届かないときは、
-    まずこれを切ってください。
+antialias = 画像の輪郭をなめらかに
+antialias-hint = ワールドの画像の輪郭をなめらかにします。線は常になめらかです。
+    スマートフォンやタブレットではフレームレートが下がります。
 antialias-restart = 次回の起動から反映されます。
 
 leaning = 指したマップへ寄る

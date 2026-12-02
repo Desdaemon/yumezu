@@ -5,10 +5,8 @@ uniform float dashPhase;
 in vec2 uvs;
 #endif
 
-#ifdef LINE_COVERAGE
 in float strip_offset;
 in float core_extent;
-#endif
 
 in vec4 col;
 
@@ -24,11 +22,9 @@ void main()
 #endif
     // Already linear: instance colors are converted on upload.
     outColor = col;
-#ifdef LINE_COVERAGE
     // A one-pixel ramp centred on the core's edge; the gradient's length, not `fwidth`, so
     // diagonal strips are not softer.
     float pixel = length(vec2(dFdx(strip_offset), dFdy(strip_offset)));
     outColor.a *= clamp((core_extent - abs(strip_offset)) / pixel + 0.5, 0.0, 1.0);
-#endif
     outColor.rgb = color_mapping(outColor.rgb);
 }
