@@ -6,8 +6,7 @@ use three_d::renderer::*;
 /// Outside the range three-d's [`GeometryId`] reserves.
 const REFILLED_MESH_ID: u16 = 0x0100;
 
-/// Drawn as an [`InstancedMesh`] is, by the same vertex shader, or as [`RefilledMesh::ribbon`].
-/// Unlit: no normals or tangents are uploaded.
+/// Drawn as [`RefilledMesh::picture`] or [`RefilledMesh::ribbon`].
 pub(super) struct RefilledMesh {
     context: Context,
     indices: TriangleBuffer,
@@ -37,19 +36,16 @@ pub(super) struct LineFade {
 
 #[derive(Clone, Copy)]
 enum Shape {
-    Mesh,
+    Picture,
     Ribbon,
 }
 
 impl RefilledMesh {
-    pub(super) fn new(context: &Context, instances: &Instances, cpu_mesh: &CpuMesh) -> Self {
-        let unlit = CpuMesh {
-            normals: None,
-            tangents: None,
-            ..cpu_mesh.clone()
-        };
-        let base_shader = Mesh::new(context, &unlit).vertex_shader_source();
-        Self::with_shader(context, instances, cpu_mesh, Shape::Mesh, base_shader)
+    /// A [`CpuMesh::square`] per instance, for `PictureMaterial`.
+    pub(super) fn picture(context: &Context, instances: &Instances) -> Self {
+        let base_shader = include_str!("picture.vert").to_owned();
+        let square = CpuMesh::square();
+        Self::with_shader(context, instances, &square, Shape::Picture, base_shader)
     }
 
     /// A strip from `(0, 0, 0)` to `(1, 0, 0)` per instance, facing the eye: two triangles where a
@@ -173,10 +169,7 @@ impl Geometry for RefilledMesh {
     fn draw(&self, viewer: &dyn Viewer, program: &Program, render_states: RenderStates) {
         program.use_uniform("viewProjection", viewer.projection() * viewer.view());
         match self.shape {
-            Shape::Mesh => {
-                program.use_uniform("animationTransform", Mat4::identity());
-                program.use_uniform("modelMatrix", Mat4::identity());
-            }
+            Shape::Picture => {}
             Shape::Ribbon => {
                 program.use_uniform("eye", viewer.position());
                 let height = viewer.viewport().height as f32;
@@ -238,7 +231,7 @@ impl Geometry for RefilledMesh {
                 | bit(self.colors.is_some(), 1)
                 | bit(self.texture_rows.is_some(), 2)
                 | match self.shape {
-                    Shape::Mesh => 0,
+                    Shape::Picture => 0,
                     Shape::Ribbon => 1 << 3,
                 },
         )

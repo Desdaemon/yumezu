@@ -116,6 +116,59 @@ impl Material for LineMaterial {
     }
 }
 
+/// Material for [`RefilledMesh::picture`]: `picture.frag` tints the texture by `color` and
+/// fades the quad's edge. Drawn only once textured.
+#[derive(Clone)]
+pub(super) struct PictureMaterial {
+    pub(super) color: Srgba,
+    pub(super) texture: Option<Texture2DRef>,
+}
+
+impl Default for PictureMaterial {
+    fn default() -> Self {
+        Self {
+            color: Srgba::WHITE,
+            texture: None,
+        }
+    }
+}
+
+impl Material for PictureMaterial {
+    /// Borrowed, as [`LineMaterial`]'s are.
+    fn id(&self) -> EffectMaterialId {
+        EffectMaterialId::PrefilterMaterial
+    }
+
+    fn fragment_shader_source(&self, _lights: &[&dyn Light]) -> String {
+        format!(
+            "{}{}",
+            ColorMapping::fragment_shader_source(),
+            include_str!("picture.frag")
+        )
+    }
+
+    fn use_uniforms(&self, program: &Program, viewer: &dyn Viewer, _lights: &[&dyn Light]) {
+        viewer.color_mapping().use_uniforms(program);
+        program.use_uniform("surfaceColor", self.color.to_linear_srgb());
+        if let Some(texture) = &self.texture {
+            program.use_uniform("textureTransformation", texture.transformation);
+            program.use_texture("tex", texture);
+        }
+    }
+
+    /// Blended for the edge; depth is still written, so the lines behind are culled.
+    fn render_states(&self) -> RenderStates {
+        RenderStates {
+            blend: Blend::TRANSPARENCY,
+            ..Default::default()
+        }
+    }
+
+    fn material_type(&self) -> MaterialType {
+        MaterialType::Opaque
+    }
+}
+
 /// Atlas retry delay; longer than the dump's because the graph renders without thumbnails. See
 /// [`Atlas`].
 const ATLAS_RETRIED_AFTER_SECONDS: f32 = 10.0;
@@ -279,8 +332,8 @@ pub(super) fn entities(
     };
     // Billboarded quads, so the whole image faces the camera.
     let thumbnails = Gm::new(
-        RefilledMesh::new(ctx, &thumbnail_instances, &CpuMesh::square()),
-        ColorMaterial::default(),
+        RefilledMesh::picture(ctx, &thumbnail_instances),
+        PictureMaterial::default(),
     );
     // Additive, since a highlighted node is already white.
     let glow = Gm::new(
@@ -319,8 +372,8 @@ pub(super) fn entities(
     let (highlight_thumbnail_instances, highlight_edge_instances) =
         (Instances::default(), Instances::default());
     let highlight_thumbnails = Gm::new(
-        RefilledMesh::new(ctx, &highlight_thumbnail_instances, &CpuMesh::square()),
-        ColorMaterial::default(),
+        RefilledMesh::picture(ctx, &highlight_thumbnail_instances),
+        PictureMaterial::default(),
     );
     let highlight_edges = Gm::new(
         RefilledMesh::ribbon(ctx, &highlight_edge_instances, false),
@@ -796,7 +849,7 @@ impl AppEntities {
         self.copy_highlighted_instances();
     }
 
-    /// `None` until the atlas loads; an untextured [`ColorMaterial`] would draw flat white quads.
+    /// `None` until the atlas loads.
     pub(super) fn drawn_thumbnails(&self) -> Option<&dyn Object> {
         self.thumbnails
             .material

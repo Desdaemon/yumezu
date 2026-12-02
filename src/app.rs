@@ -223,7 +223,7 @@ struct AppEntities {
     /// Full-screen background, drawn first via [`apply_screen_material`]; a material, not a [`Gm`].
     backdrop: ColorMaterial,
     /// World thumbnails on billboard quads. Drawn once the atlas has loaded.
-    thumbnails: Gm<RefilledMesh, ColorMaterial>,
+    thumbnails: Gm<RefilledMesh, PictureMaterial>,
     /// Additive copy of the hovered row's thumbnail, drawn over the row's node while
     /// [`AppEntities::hovered_row`] is set. See [`AppEntities::aim_glow`].
     glow: Gm<Mesh, ColorMaterial>,
@@ -240,7 +240,7 @@ struct AppEntities {
     dash_instances: Instances,
     /// Highlighted instances, redrawn on top of the scene so nothing occludes them. See
     /// [`AppEntities::copy_highlighted_instances`].
-    highlight_thumbnails: Gm<RefilledMesh, ColorMaterial>,
+    highlight_thumbnails: Gm<RefilledMesh, PictureMaterial>,
     highlight_edges: Gm<RefilledMesh, LineMaterial>,
     /// Separate from `highlight_edges` so highlighted one-way edges stay dashed.
     highlight_dashes: Gm<RefilledMesh, LineMaterial>,

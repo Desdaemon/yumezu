@@ -9,6 +9,7 @@ use three_d::renderer::*;
 use super::fetch;
 use super::instanced::RefilledMesh;
 use super::prelude::*;
+use super::scene::PictureMaterial;
 use super::thumbnails;
 
 /// Node width on screen, in physical pixels, at which the high LoD is fetched. Well past the
@@ -33,7 +34,7 @@ const NATIVE: [u32; 2] = [320, 240];
 enum HiLod {
     Loading(fetch::Pending<Option<CpuTexture>>),
     /// Boxed: far larger than [`HiLod::Loading`], which every entry passes through.
-    Ready(Box<Gm<Mesh, ColorMaterial>>),
+    Ready(Box<Gm<RefilledMesh, PictureMaterial>>),
 }
 
 pub struct LodPictures {
@@ -53,10 +54,10 @@ pub struct LodPictures {
 struct Unvisited {
     loading: Option<fetch::Pending<Option<CpuTexture>>>,
     /// `None` until the picture loads, and for good if the load fails, leaving bare nodes.
-    quads: Option<Gm<RefilledMesh, ColorMaterial>>,
+    quads: Option<Gm<RefilledMesh, PictureMaterial>>,
     /// The same picture on the highlighted subset, for the overlay; see
     /// [`LodPictures::drawn_highlighted`].
-    lit: Option<Gm<RefilledMesh, ColorMaterial>>,
+    lit: Option<Gm<RefilledMesh, PictureMaterial>>,
 }
 
 /// A world drawn wider than [`HI_LOD_EXIT_PIXELS`], up for the high LoD.
@@ -106,13 +107,11 @@ impl LodPictures {
                 // One upload: a [`Texture2DRef`] clone is a Mat3 and an atomic.
                 let material = quad_material(context, &picture);
                 self.unvisited.lit = Some(Gm::new(
-                    RefilledMesh::new(context, lit, &CpuMesh::square()),
+                    RefilledMesh::picture(context, lit),
                     material.clone(),
                 ));
-                self.unvisited.quads = Some(Gm::new(
-                    RefilledMesh::new(context, quads, &CpuMesh::square()),
-                    material,
-                ));
+                self.unvisited.quads =
+                    Some(Gm::new(RefilledMesh::picture(context, quads), material));
             }
         }
         if let Some(drawn) = &mut self.unvisited.quads {
@@ -155,7 +154,7 @@ impl LodPictures {
             };
             // Every frame: the quad follows the atlas quad as the layout and camera move.
             if let HiLod::Ready(quad) = &mut hi_lod {
-                quad.set_transformation(it.transformation);
+                quad.set_transformations(&[it.transformation]);
                 quad.material.color = it.color;
             }
             self.hi_lod.insert(it.world, hi_lod);
@@ -201,16 +200,20 @@ impl LodPictures {
 
 /// Centre-cropped to [`thumbnails::ASPECT`], as `dreamweaver` crops every atlas cell, so switching
 /// LoD keeps the framing.
-fn hi_lod_quad(context: &Context, picture: &CpuTexture) -> Gm<Mesh, ColorMaterial> {
+fn hi_lod_quad(context: &Context, picture: &CpuTexture) -> Gm<RefilledMesh, PictureMaterial> {
+    let placed = Instances {
+        transformations: vec![Mat4::identity()],
+        ..Default::default()
+    };
     Gm::new(
-        Mesh::new(context, &CpuMesh::square()),
+        RefilledMesh::picture(context, &placed),
         quad_material(context, picture),
     )
 }
 
 /// Separate from [`hi_lod_quad`] because the placeholder uses the same material on an instanced
 /// mesh.
-fn quad_material(context: &Context, picture: &CpuTexture) -> ColorMaterial {
+fn quad_material(context: &Context, picture: &CpuTexture) -> PictureMaterial {
     let (width, height) = (picture.width as f32, picture.height as f32);
     // A centred crop, so the uv origin does not matter.
     let visible = if width > height * thumbnails::ASPECT {
@@ -232,7 +235,7 @@ fn quad_material(context: &Context, picture: &CpuTexture) -> ColorMaterial {
     );
     texture.transformation = Mat3::from_translation((vec2(1.0, 1.0) - visible) * 0.5)
         * Mat3::from_nonuniform_scale(visible.x, visible.y);
-    ColorMaterial {
+    PictureMaterial {
         texture: Some(texture),
         ..Default::default()
     }
