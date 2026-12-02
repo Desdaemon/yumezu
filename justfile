@@ -13,12 +13,12 @@ purge-thumbnails:
         -H "Authorization: Bearer $CF_KEY" -H "Content-Type: application/json" \
         --data '{"files":["https://explorer.yumemiru.dev/static/thumbnails.jpg"]}'
 
-# Builds a signed apk at `target/android/yumezu.apk`.
-apk:
-    android/build.sh
+# Builds a signed apk at `target/android/yumezu.apk`; `just apk --features profile` for a profile build.
+apk *args:
+    android/build.sh {{args}}
 
-# Installs the apk over adb.
-install: apk
+# Installs the apk over adb; takes the same arguments as `apk`.
+install *args: (apk args)
     adb install -r target/android/yumezu.apk
 
 # Serves `data.json` and the thumbnail atlas, building both from the wiki and keeping them current.

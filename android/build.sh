@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds and signs an apk with only the SDK's command line tools: the app is native.
 # Wants ANDROID_HOME (or ANDROID_SDK_ROOT) with platforms, build-tools and an ndk installed.
+# Arguments go to cargo: `--features profile` builds the frame cost report and chart in.
 set -euo pipefail
 
 readonly ABI=arm64-v8a
@@ -28,7 +29,7 @@ readonly BIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/$TRIPLE$MIN_SDK-clang
 export CC_aarch64_linux_android=$BIN/$TRIPLE$MIN_SDK-clang
 export AR_aarch64_linux_android=$BIN/llvm-ar
-cargo build --release --lib --target "$TRIPLE"
+cargo build --release --lib --target "$TRIPLE" "$@"
 
 # The staging tree's layout is the apk's: `lib/<abi>` holds the library the manifest names.
 rm -rf "$OUT/staging"
