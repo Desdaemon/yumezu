@@ -138,7 +138,8 @@ fn judged<'a>(
 
 #[cfg(not(target_family = "wasm"))]
 fn transport() -> reqwest::Client {
-    // reqwest panics without a process-wide provider.
+    // reqwest panics without a process-wide provider; Windows uses SChannel instead.
+    #[cfg(not(windows))]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let builder = reqwest::Client::builder();
     // The platform verifier needs a Java class this apk lacks.

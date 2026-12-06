@@ -63,7 +63,7 @@ three-d = { version = "0.20.0", git = "https://github.com/asny/three-d" }
 three-d-asset = { version = "0.10", features = ["jpeg", "png"] }
 # Already pulled by `three-d-asset`; resamples before upload.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-reqwest = { version = "0.13.4", default-features = false, features = ["charset", "http2", "system-proxy", "rustls-no-provider"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["charset", "http2", "system-proxy"] }
 winit = "0.30"
 # `std::time::Instant` panics on wasm.
 web-time = "1"
@@ -81,8 +81,6 @@ egui_glow = { version = "0.35", default-features = false }
 skrifa = "0.44"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-# aws-lc-rs costs ~900KiB over ring for the same suites.
-rustls = { version = "0.23", default-features = false, features = ["ring"] }
 fontique = { version = "0.11", default-features = false, features = ["system"] }
 egui-winit = { version = "0.35", default-features = false, features = ["clipboard"] }
 tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread"] }
@@ -94,7 +92,19 @@ http = "1.5"
 
 [target.'cfg(all(not(target_family = "wasm"), not(target_os = "android")))'.dependencies]
 env_logger = { version = "0.11", default-features = false }
-# Carries a second, older reqwest; desktop has no size budget.
+
+[target.'cfg(all(not(target_family = "wasm"), not(windows)))'.dependencies]
+# aws-lc-rs costs ~900KiB over ring for the same suites.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["rustls-no-provider"] }
+
+# SChannel, the system's TLS, in place of rustls and ring.
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.13.4", default-features = false, features = ["native-tls"] }
+cargo-packager-updater = { version = "0.2", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(all(not(target_family = "wasm"), not(target_os = "android"), not(windows)))'.dependencies]
+# Carries a second, older reqwest.
 cargo-packager-updater = "0.2"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
