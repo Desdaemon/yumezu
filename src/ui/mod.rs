@@ -3,6 +3,7 @@
 
 mod browse;
 mod graph_overlay;
+mod icons;
 mod selection;
 mod settings;
 mod skin;
@@ -289,7 +290,7 @@ impl Overlay {
         context: &Context,
     ) -> Self {
         let gui = gui::Gui::new(event_loop, window, context);
-        egui_material_icons::initialize(gui.context());
+        icons::install_icon_font(gui.context());
         let skin = Skin::remembered();
         skin::install_font(gui.context());
         skin::apply_skin(gui.context(), skin);
