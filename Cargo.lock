@@ -5008,7 +5008,7 @@ dependencies = [
 
 [[package]]
 name = "yumezu"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "android_logger",
  "cargo-packager-updater",
