@@ -11,3 +11,5 @@ If you have already installed yumezu on desktop, use **Check for updates** in th
 ### Changes
 
 $changes
+
+$compare

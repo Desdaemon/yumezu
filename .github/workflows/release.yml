@@ -143,7 +143,7 @@ jobs:
     needs: [plan, desktop, apk]
     runs-on: ubuntu-latest
     steps:
-      # Whole history: the notes are the commits since the previous tag.
+      # Whole history: the draft notes list the commits since the previous tag.
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
@@ -190,9 +190,10 @@ jobs:
 
           previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
           changes=$(git log --no-merges --format='- %s' "${previous:+$previous..}$GITHUB_REF_NAME")
+          compare=${previous:+"**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME"}
 
           # A literal `$` in `.github/release-notes.md` is written `$$`.
-          APPIMAGE="$appimage" NSIS="$nsis" DMG="$dmg" CHANGES="$changes" python3 - > notes.md <<'PY'
+          APPIMAGE="$appimage" NSIS="$nsis" DMG="$dmg" CHANGES="$changes" COMPARE="$compare" python3 - > notes.md <<'PY'
           import os, pathlib, string
 
           template = string.Template(pathlib.Path(".github/release-notes.md").read_text())
@@ -202,18 +203,21 @@ jobs:
                   nsis=os.environ["NSIS"],
                   dmg=os.environ["DMG"],
                   changes=os.environ["CHANGES"],
+                  compare=os.environ["COMPARE"],
               ),
               end="",
           )
           PY
 
-      - name: Publish
+      # A draft, so the commit list can be rewritten by hand before the update goes out.
+      - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh release create "$GITHUB_REF_NAME" \
             --verify-tag \
+            --draft \
             --title "$GITHUB_REF_NAME" \
             --notes-file notes.md \
             latest.json packages/*
